@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import io
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 STANDARD_VOLTAGES = (127, 220, 380, 440)
+
+# Limites recomendados para o aplicativo online (Streamlit Cloud ~1 GB RAM)
+ONLINE_MAX_FILES = 5
+ONLINE_MAX_FILE_MB = 300
+ONLINE_MAX_TOTAL_ROWS = 150_000
 
 
 def is_ignored_column(col_name: str) -> bool:
@@ -18,9 +24,8 @@ def is_ignored_column(col_name: str) -> bool:
     return not clean or "harmonic" in lower or lower.startswith("unnamed")
 
 
-def detect_delimiter(raw_bytes: bytes) -> str:
+def detect_delimiter_from_sample(sample: bytes) -> str:
     """Detect CSV delimiter from the header line without scanning the whole file."""
-    sample = raw_bytes[:16384]
     try:
         header_line = sample.decode("utf-8", errors="ignore").splitlines()[0]
     except IndexError:
@@ -31,11 +36,31 @@ def detect_delimiter(raw_bytes: bytes) -> str:
     return best_sep if best_count > 0 else ","
 
 
+def detect_delimiter(raw_bytes: bytes) -> str:
+    """Detect CSV delimiter from raw bytes."""
+    return detect_delimiter_from_sample(raw_bytes[:16384])
+
+
 def read_csv_filtered(raw_bytes: bytes) -> pd.DataFrame:
     """Read a MAR722 CSV from bytes, skipping harmonic and unnamed columns."""
     sep = detect_delimiter(raw_bytes)
     df = pd.read_csv(
         io.BytesIO(raw_bytes),
+        sep=sep,
+        usecols=lambda col: not is_ignored_column(str(col)),
+        low_memory=False,
+    )
+    df.columns = df.columns.str.strip()
+    return df
+
+
+def read_csv_path_filtered(csv_path: Path) -> pd.DataFrame:
+    """Stream-read a MAR722 CSV directly from disk, skipping harmonic columns."""
+    with csv_path.open("rb") as fh:
+        sample = fh.read(16384)
+    sep = detect_delimiter_from_sample(sample)
+    df = pd.read_csv(
+        csv_path,
         sep=sep,
         usecols=lambda col: not is_ignored_column(str(col)),
         low_memory=False,
@@ -270,6 +295,91 @@ def combine_files_data(
 
     files_summary_df = pd.DataFrame(summary_rows)
     return combined_df, files_summary_df
+
+
+def combine_folder_csvs(
+    folder: Path,
+    progress_callback: Any = None,
+) -> tuple[pd.DataFrame, pd.DataFrame, list[dict[str, Any]]]:
+    """Load and combine ALL valid MAR722 CSV files from a local folder without data loss.
+
+    Designed for the offline executable: streams each CSV directly from disk ignoring
+    harmonic columns and keeps DataFrames in memory without requiring PyArrow/Parquet.
+    """
+    csv_files = sorted(folder.glob("*.csv"), key=lambda p: p.name.lower())
+    if not csv_files:
+        return pd.DataFrame(), pd.DataFrame(), []
+
+    loaded: list[tuple[dict[str, Any], pd.DataFrame]] = []
+    skipped: list[dict[str, Any]] = []
+
+    for idx, csv_path in enumerate(csv_files, start=1):
+        if progress_callback is not None:
+            progress_callback(idx, len(csv_files), csv_path.name)
+        try:
+            df = read_csv_path_filtered(csv_path)
+            is_valid, errors, warnings = validate_csv(df, csv_path.name)
+            if not is_valid:
+                skipped.append({"name": csv_path.name, "errors": errors, "warnings": warnings})
+                continue
+
+            time_col = find_time_column(df.columns)
+            if time_col and time_col != "TIME":
+                df = df.rename(columns={time_col: "TIME"})
+
+            df["TIME"] = pd.to_datetime(df["TIME"], errors="coerce")
+            df = (
+                df.dropna(subset=["TIME"])
+                .sort_values("TIME", kind="mergesort")
+                .reset_index(drop=True)
+            )
+            metrics = compute_file_metrics(df)
+            metrics["name"] = csv_path.name
+            metrics["warnings"] = warnings
+            loaded.append((metrics, df))
+        except Exception as exc:
+            skipped.append({"name": csv_path.name, "errors": [str(exc)], "warnings": []})
+
+    if not loaded:
+        return pd.DataFrame(), pd.DataFrame(), skipped
+
+    loaded.sort(
+        key=lambda item: (
+            pd.Timestamp(item[0]["start_date"]),
+            str(item[0]["name"]),
+        )
+    )
+
+    frames: list[pd.DataFrame] = []
+    summary_rows: list[dict[str, Any]] = []
+    for order_idx, (meta, df) in enumerate(loaded, start=1):
+        df["source_file"] = meta["name"]
+        df["file_order"] = order_idx
+        frames.append(df)
+        summary_rows.append(
+            {
+                "file_order": order_idx,
+                "name": meta["name"],
+                "start_date": meta["start_date"],
+                "end_date": meta["end_date"],
+                "size": int(meta["size"]),
+                "dt_median_s": float(meta["dt_median_s"]),
+                "dt_mean_s": float(meta["dt_mean_s"]),
+                "fs_hz": float(meta["fs_hz"]),
+                "fs_mean_hz": float(meta["fs_mean_hz"]),
+                "energy_kwh_delta": meta.get("energy_kwh_delta"),
+                "energy_kvah_delta": meta.get("energy_kvah_delta"),
+                "tpf_mean": meta.get("tpf_mean"),
+                "v_nom_suggested": meta.get("v_nom_suggested", 220),
+            }
+        )
+
+    combined_df = pd.concat(frames, ignore_index=True)
+    combined_df["TIME"] = pd.to_datetime(combined_df["TIME"])
+    combined_df = combined_df.sort_values(["TIME", "file_order"], kind="mergesort").reset_index(
+        drop=True
+    )
+    return combined_df, pd.DataFrame(summary_rows), skipped
 
 
 def extract_file_segments(combined_df: pd.DataFrame) -> list[dict[str, Any]]:

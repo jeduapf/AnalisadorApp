@@ -81,33 +81,34 @@ def apply_white_responsive_layout(
         if subtitle
         else f"<b>{title}</b>"
     )
+    top_margin = (108 if show_legend else 78) if subtitle else (84 if show_legend else 54)
     fig.update_layout(
         template="plotly_white",
         paper_bgcolor="#FFFFFF",
         plot_bgcolor="#FFFFFF",
         autosize=True,
         height=height,
-        margin=dict(l=12, r=12, t=72 if subtitle else 52, b=54),
+        margin=dict(l=12, r=12, t=top_margin, b=52),
         title=dict(
             text=full_title,
             x=0.01,
             xanchor="left",
-            y=0.97,
+            y=0.98,
             yanchor="top",
             font=dict(size=15, color="#0F172A"),
         ),
-        xaxis_title=xtitle,
-        yaxis_title=ytitle,
+        xaxis=dict(title=dict(text=xtitle, standoff=10)),
+        yaxis=dict(title=dict(text=ytitle, standoff=8)),
         hovermode="x unified",
         showlegend=show_legend,
         legend=dict(
             orientation="h",
-            yanchor="top",
-            y=-0.20,
-            xanchor="center",
-            x=0.5,
+            yanchor="bottom",
+            y=1.02,
+            xanchor="left",
+            x=0.0,
             font=dict(size=11),
-            bgcolor="rgba(255,255,255,0.85)",
+            bgcolor="rgba(255,255,255,0.9)",
         ),
         font=dict(color="#0F172A", size=12),
     )
@@ -211,16 +212,15 @@ def add_file_separators(
     segments: list[dict[str, Any]],
     show_first_label: bool = True,
 ) -> None:
-    """Add dashed vertical file separator lines and sampling-rate labels at boundaries."""
+    """Add dashed vertical file separator lines and staggered sampling-rate labels."""
     if not segments:
         return
 
     for idx, seg in enumerate(segments):
         ts = pd.Timestamp(seg["start_time"]).isoformat()
         fs_hz = float(seg.get("fs_hz", 0.0) or 0.0)
-        name = str(seg["name"])
-        short_name = name if len(name) <= 16 else f"{name[:13]}..."
-        label = f"{short_name} ({fs_hz:.3g} Hz)" if fs_hz > 0 else short_name
+        file_order = int(seg.get("file_order", idx + 1))
+        label = f"#{file_order} ({fs_hz:.3g} Hz)" if fs_hz > 0 else f"#{file_order}"
 
         if idx > 0:
             fig.add_shape(
@@ -235,17 +235,22 @@ def add_file_separators(
             )
 
         if idx > 0 or show_first_label:
+            # Stagger vertically inside top plot area so adjacent short files never overlap
+            y_pos = 0.98 - 0.09 * (idx % 3)
             fig.add_annotation(
                 x=ts,
-                y=1.01,
+                y=y_pos,
                 xref="x",
                 yref="paper",
                 text=label,
                 showarrow=False,
                 xanchor="left",
-                yanchor="bottom",
-                font=dict(size=10, color="#475569"),
-                bgcolor="rgba(255,255,255,0.8)",
+                yanchor="top",
+                font=dict(size=10, color="#334155"),
+                bgcolor="rgba(255,255,255,0.85)",
+                bordercolor="rgba(148,163,184,0.5)",
+                borderwidth=1,
+                borderpad=2,
             )
 
 
@@ -262,7 +267,7 @@ def add_avg_with_minmax_band(
     band_alpha: float = 0.16,
     line_width: float = 2.0,
 ) -> None:
-    """Plot an AVG curve with a MIN-MAX shaded error band tied to the same legend group."""
+    """Plot an AVG curve with per-segment MIN-MAX shaded bands tied to the AVG legend."""
     if avg_col not in df.columns:
         return
 
@@ -278,35 +283,39 @@ def add_avg_with_minmax_band(
     unit_suffix = f" {unit}" if unit else ""
 
     if has_band and min_col and max_col:
-        # Upper and lower bounds share legendgroup=label and hide their own legend items
-        fig.add_trace(
-            go.Scatter(
-                x=x_vals,
-                y=df[max_col],
-                mode="lines",
-                line=dict(width=0),
-                legendgroup=label,
-                showlegend=False,
-                hoverinfo="skip",
-                connectgaps=False,
-                name=f"{label} MAX",
+        # Draw each contiguous non-NaN segment separately so tonexty never bridges gaps
+        valid_mask = df[avg_col].notna() & df[min_col].notna() & df[max_col].notna()
+        seg_id = (~valid_mask).cumsum()
+        for _, seg in df[valid_mask].groupby(seg_id[valid_mask], sort=False):
+            if seg.empty:
+                continue
+            fig.add_trace(
+                go.Scatter(
+                    x=seg["TIME"],
+                    y=seg[max_col],
+                    mode="lines",
+                    line=dict(width=0),
+                    legendgroup=label,
+                    showlegend=False,
+                    hoverinfo="skip",
+                    name=f"{label} MAX",
+                )
             )
-        )
-        fig.add_trace(
-            go.Scatter(
-                x=x_vals,
-                y=df[min_col],
-                mode="lines",
-                line=dict(width=0),
-                fill="tonexty",
-                fillcolor=hex_to_rgba(color, band_alpha),
-                legendgroup=label,
-                showlegend=False,
-                hoverinfo="skip",
-                connectgaps=False,
-                name=f"{label} MIN",
+            fig.add_trace(
+                go.Scatter(
+                    x=seg["TIME"],
+                    y=seg[min_col],
+                    mode="lines",
+                    line=dict(width=0),
+                    fill="tonexty",
+                    fillcolor=hex_to_rgba(color, band_alpha),
+                    legendgroup=label,
+                    showlegend=False,
+                    hoverinfo="skip",
+                    name=f"{label} MIN",
+                )
             )
-        )
+
         customdata = np.column_stack([df[min_col].to_numpy(), df[max_col].to_numpy()])
         hovertemplate = (
             f"<b>{label}</b>: %{{y:.3f}}{unit_suffix} "

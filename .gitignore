@@ -7,6 +7,12 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 
+# Build / PyInstaller / Exports
+build/
+dist/
+*.spec
+relatorio_*.html
+
 # Legacy / large local test datasets
 old/
 validation_outputs/
