@@ -8,8 +8,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from desktop_runner import run_folder_report
 from utils.data_loader import (
     combine_files_data,
+    combine_folder_csvs,
     extract_file_segments,
     is_ignored_column,
     process_csv_bytes,
@@ -29,6 +31,7 @@ from utils.plots import (
     plot_unbalance_metrics,
     plot_voltage_phases,
 )
+from utils.report_html import build_full_html_report
 
 
 def _make_synthetic_csv(
@@ -186,6 +189,8 @@ def test_all_charts_plotly_white_bands_and_separators() -> None:
     l1_traces = [tr for tr in fig_v.data if getattr(tr, "legendgroup", None) == "L1"]
     assert sum(1 for tr in l1_traces if tr.showlegend is True) == 1
     assert sum(1 for tr in l1_traces if tr.showlegend is False) >= 2
+    # Legend positioned at top above plot so it never overlaps X-axis title
+    assert float(fig_v.layout.legend.y) >= 1.0
     # Must contain vertical dashed file separator + horizontal voltage band shapes
     assert len(fig_v.layout.shapes) >= 5
 
@@ -211,6 +216,34 @@ def test_all_charts_plotly_white_bands_and_separators() -> None:
         assert fig.layout.plot_bgcolor == "#FFFFFF"
         assert fig.layout.autosize is True
         assert len(fig.data) >= 1
+
+
+def test_full_html_report_and_folder_runner(tmp_path: Path) -> None:
+    (tmp_path / "f1.csv").write_bytes(
+        _make_synthetic_csv("2026-11-28 09:00:00", periods=10, freq="30s", p_sign=-1.0)
+    )
+    (tmp_path / "f2.csv").write_bytes(
+        _make_synthetic_csv("2026-11-28 09:10:00", periods=30, freq="1s", p_sign=1.0)
+    )
+
+    combined_df, summary_df, skipped = combine_folder_csvs(tmp_path)
+    assert not skipped
+    assert len(combined_df) == 40
+    assert len(summary_df) == 2
+
+    html_str = build_full_html_report(combined_df, summary_df, include_plotlyjs="cdn")
+    assert "Relatório Completo de Análise Elétrica" in html_str
+    assert "Tensão RMS" in html_str
+    assert "Fator de Potência Medido" in html_str
+    assert "Balanço de Fases" in html_str
+
+    out_path = run_folder_report(
+        folder=tmp_path,
+        v_nom=220.0,
+        open_browser=False,
+    )
+    assert out_path.exists()
+    assert out_path.stat().st_size > 10_000
 
 
 def test_real_old_exemple_files_if_present() -> None:

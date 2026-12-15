@@ -24,6 +24,7 @@ from utils.plots import (
     plot_unbalance_metrics,
     plot_voltage_phases,
 )
+from utils.report_html import build_full_html_report
 
 st.set_page_config(page_title="Resultados", page_icon="📊", layout="wide")
 load_base_css()
@@ -589,11 +590,56 @@ with tabs[6]:
             )
 
     csv_export = combined_df.to_csv(index=False).encode("utf-8")
-    st.download_button(
-        "⬇️ Baixar CSV Combinado (Sem Harmônicos, Sem Perda de Dados)",
-        data=csv_export,
-        file_name="dados_combinados_mar722.csv",
-        mime="text/csv",
-    )
+    col_exp1, col_exp2 = st.columns(2)
+    with col_exp1:
+        st.download_button(
+            "⬇️ Baixar CSV Combinado (Sem Harmônicos, Sem Perda de Dados)",
+            data=csv_export,
+            file_name="dados_combinados_mar722.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+    with col_exp2:
+        report_key = (
+            len(combined_df),
+            len(files_summary_df),
+            v_nom,
+            target_pf,
+            show_band,
+            show_warning_band,
+            compress_gaps,
+            max_pts,
+        )
+        if st.session_state.get("full_html_report_key") != report_key:
+            st.session_state.pop("full_html_report", None)
 
-footnote("cartoon_me.png", "José ALVES", "2026", "2.0.0", "https://jeduapf.github.io/")
+        if st.button(
+            "📄 Gerar Relatório HTML Completo (Todos os Gráficos)",
+            use_container_width=True,
+        ):
+            with st.spinner("Gerando relatório HTML único com todos os gráficos..."):
+                html_str = build_full_html_report(
+                    combined_df,
+                    files_summary_df,
+                    v_nom=v_nom,
+                    target_pf=target_pf,
+                    show_band=show_band,
+                    show_warning_band=show_warning_band,
+                    compress_gaps=compress_gaps,
+                    max_points_per_segment=800 if optimize_mobile else None,
+                    include_plotlyjs="cdn",
+                )
+                st.session_state["full_html_report"] = html_str.encode("utf-8")
+                st.session_state["full_html_report_key"] = report_key
+
+        if "full_html_report" in st.session_state:
+            size_mb = len(st.session_state["full_html_report"]) / (1024 * 1024)
+            st.download_button(
+                f"⬇️ Baixar HTML Completo ({size_mb:.2f} MB)",
+                data=st.session_state["full_html_report"],
+                file_name="relatorio_mar722_completo.html",
+                mime="text/html",
+                use_container_width=True,
+            )
+
+footnote("cartoon_me.png", "José ALVES", "2026", "2.1.0", "https://jeduapf.github.io/")
