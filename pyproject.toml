@@ -1,0 +1,21 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+    "benchmark: slow benchmark tests",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+exclude = ["old", ".venv", "__pycache__"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_return_any = false
+exclude = ["^old/", "^\\.venv/", "^build/"]

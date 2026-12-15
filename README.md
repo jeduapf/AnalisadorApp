@@ -1,52 +1,49 @@
-# ⚡ Analisador de Dados Elétricos
+# ⚡ Analisador de Dados Elétricos (MAR722)
 
-Bem-vindo ao **Analisador de Dados Elétricos**, um aplicativo web interativo desenvolvido com **Streamlit** que permite carregar, visualizar e analisar arquivos CSV de analisadores do tipo **MAR722** da Megabras.
+Aplicativo web interativo desenvolvido com **Streamlit** e **Plotly** para carregar, combinar e analisar arquivos CSV de analisadores de energia **MAR722 da Megabras**.
 
 ---
 
 ## 📝 Funcionalidades
 
-- Carregar múltiplos arquivos CSV de analisadores MAR722  
-- Visualizar gráficos interativos de **tensão (VRMS)**, **corrente (IRMS)** e **potência ativa (P kW)**  
-- Consultar estatísticas resumidas (média, mínimo, máximo, desvio padrão, etc.)  
-- Exportar gráficos gerados como imagens  
-- Rodapé estilizado com informações do desenvolvedor  
+- **Leitura otimizada de CSVs:** ignora colunas de harmônicos/interharmônicos na leitura (`usecols`) para carregar rapidamente arquivos grandes.
+- **Concatenação multi-frequência sem perda de dados:** calcula a frequência de amostragem ($f_s$) e intervalo ($\Delta t$) de cada arquivo individualmente e concatena todos os registros em ordem cronológica sem reamostragem destrutiva.
+- **Gráficos `plotly_white` responsivos:** layout adaptado para desktop e celular, com separadores tracejados entre arquivos e exibição da frequência de amostragem.
+- **Bandas de erro `MIN–MAX` ao redor de `AVG`:** faixa sombreada na mesma cor e vinculada à legenda da curva média (`legendgroup`).
+- **Tensão com faixas de conformidade:** banda nominal de $\pm 5\%$ e limites críticos configuráveis, além de canal de neutro.
+- **Corrente, Potência (`P`, `S`, `Q`) e Energia medida (`kWh`, `kVAh`)**.
+- **Fator de Potência medido (`TPF` / `DPF`)**, **Balanço de Fases**, **Desequilíbrio medido (`VNEG`, `VZERO`, `INEG`, `IZERO`)**, **Frequência** e **THD**.
 
 ---
 
 ## 📂 Estrutura do Projeto
 
-analisador_dados_eletricos/
-│
-├─ Home.py # Página principal (introdução)
-├─ pages/
-│ ├─ 1_Upload de Arquivos.py # Página de upload de arquivos
-│ └─ 2_Resultados.py # Página de visualização de resultados
+```text
+AnalisadorApp/
+├─ .streamlit/
+│  └─ config.toml              # Tema claro padrão
 ├─ assets/
-│ └─ cartoon_me.png # Imagem do desenvolvedor para rodapé
-├─ main_functions.py # Funções auxiliares para processamento de arquivos e gráficos
-├─ requirements.txt # Dependências do projeto
-└─ README.md # Este arquivo
-
+│  └─ base.css                 # Estilos responsivos (desktop e celular)
+├─ utils/
+│  ├─ data_loader.py           # Ingestão filtrada, validação e concatenação multi-frequência
+│  └─ plots.py                 # Gráficos Plotly (plotly_white) e bandas MIN-MAX
+├─ tests/
+│  └─ test_app.py              # Testes automatizados
+├─ Home.py                     # Página inicial
+├─ main_functions.py           # Helpers de interface e cache Streamlit
+├─ pages/
+│  ├─ 1_Upload de Arquivos.py  # Upload e metadados por arquivo
+│  └─ 2_Resultados.py          # Visualizações e exportação
+├─ requirements.txt
+└─ README.md
+```
 
 ---
 
 ## 🚀 Como Executar
 
-1. Clone o repositório:
-
-```bash
-git clone https://github.com/seuusuario/AnalisadorApp.git
-cd AnalisadorApp
-```
-
-2. Instale as dependências:
 ```bash
 pip install -r requirements.txt
-```
-
-3. Rode o applicativo
-```bash
 streamlit run Home.py
 ```
 
